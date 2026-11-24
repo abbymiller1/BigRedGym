@@ -76,6 +76,7 @@ class Go2TrotCfg(Go2Cfg):
 
         class ji:  # Ji et al. Table II
             lin_vel = 3.0
+            lin_vel_sigma = 0.25
             ang_vel = 3.0
             air_time = 0.3
             foot_slip = -0.08

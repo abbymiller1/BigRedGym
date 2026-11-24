@@ -190,7 +190,7 @@ class Go2Trot(LeggedRobot):
         terms = {}
 
         lin_err = torch.sum(torch.square(cmd[:, :2] - self.base_lin_vel[:, :2]), dim=1)
-        terms["lin_vel"] = k.lin_vel * torch.exp(-lin_err)
+        terms["lin_vel"] = k.lin_vel * torch.exp(-lin_err / k.lin_vel_sigma)
         terms["ang_vel"] = k.ang_vel * torch.exp(
             -1.5 * torch.square(cmd[:, 2] - self.base_ang_vel[:, 2])
         )

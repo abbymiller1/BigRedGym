@@ -44,6 +44,10 @@ def get_args():
     parser.add_argument("--after_s", type=float, default=5.0)
     parser.add_argument("--vel_tol", type=float, default=0.2)
     parser.add_argument("--hold_s", type=float, default=0.5)
+    parser.add_argument(
+        "--final_s", type=float, default=1.0,
+        help="sustained recovery also needs mean error < vel_tol over the last final_s",
+    )
     parser.add_argument("--trial_seed", type=int, default=0)
     parser.add_argument("--label", type=str, default=None)
     parser.add_argument("--out", type=str, default=None, help="PDF path")
@@ -110,14 +114,23 @@ def summarize(args, surface, v_cmd, true_v, est_v, fell, event, dt):
     for i, mu in enumerate(args.frictions):
         trials = np.flatnonzero((surface == i) & ~approach_fall)
         success = ~fell_any[-1, trials]
-        rec_times = []
+        final = int(round(args.final_s / dt))
+        rec_times, raw_times = [], []
         for t in trials:
             ok = (err[event:, t] < args.vel_tol) & ~fell_any[event:, t]
             run = np.convolve(ok.astype(int), np.ones(hold, dtype=int), "valid")
             hits = np.flatnonzero(run == hold)
             if hits.size:
-                rec_times.append(hits[0] * dt)
+                raw_times.append(hits[0] * dt)  # proposal definition, as written
+                # Sustained: also still tracking at the end, so a robot that
+                # coasts for 0.5 s after the switch and then stalls doesn't count.
+                if not fell_any[-1, t] and err[-final:, t].mean() < args.vel_tol:
+                    rec_times.append(hits[0] * dt)
         window = est_err[event : event + hold, trials]
+        alive = trials[success]
+        speed_ratio = (
+            (true_v[-final:, alive, 0] / v_cmd[alive]).mean() if alive.size else np.nan
+        )
         results.append(
             {
                 "mu": mu,
@@ -127,6 +140,9 @@ def summarize(args, surface, v_cmd, true_v, est_v, fell, event, dt):
                 "recovered_frac": len(rec_times) / max(trials.size, 1),
                 "recovery_times": rec_times,
                 "median_recovery": float(np.median(rec_times)) if rec_times else None,
+                "recovered_frac_raw": len(raw_times) / max(trials.size, 1),
+                "recovery_times_raw": raw_times,
+                "speed_ratio_final": float(speed_ratio),
                 "est_err_after_event": float(window.mean()),
                 "est_err_peak": float(window.max()),
             }
@@ -142,7 +158,7 @@ def plot(all_runs, args, out):
     fig, axes = plt.subplots(1, 3, figsize=(13, 4.2))
     titles = (
         "Success rate (no fall)",
-        "Recovery time after surface switch",
+        "Sustained recovery time (top: % recovered)",
         "Estimator error, 0.5 s after switch",
     )
     for ax, title in zip(axes, titles):
@@ -175,7 +191,7 @@ def plot(all_runs, args, out):
                 axes[1].hlines(np.median(times), x[i] + offset - width / 2.5,
                                x[i] + offset + width / 2.5, color=INK, lw=2)
             axes[1].text(x[i] + offset, args.after_s * 1.02,
-                         f"{100 * r['recovered_frac']:.0f}%\nrecovered",
+                         f"{100 * r['recovered_frac']:.0f}%",
                          ha="center", va="bottom", fontsize=8, color=INK_2)
 
         errs = [r["est_err_after_event"] for r in res]
@@ -193,7 +209,8 @@ def plot(all_runs, args, out):
                  fontsize=8, color=INK_2)
     axes[2].set_ylabel("mean |v_est - v_true| [m/s]", color=INK_2)
     if n_runs > 1:
-        axes[0].legend(frameon=False, fontsize=9, loc="lower left")
+        fig.legend(*axes[0].get_legend_handles_labels(), frameon=False, fontsize=9,
+                   loc="upper right", ncol=n_runs)
     fig.suptitle(
         f"Running at v_cmd ~ U(0.5, 1.5) m/s, switched from $\\mu$ = "
         f"{args.approach_mu} at t = {args.switch_s:g} s "
@@ -222,8 +239,10 @@ def main():
         med = r["median_recovery"]
         print(
             f"mu={r['mu']:.1f}: success {100 * r['success_rate']:5.1f}% | "
-            f"recovered {100 * r['recovered_frac']:5.1f}% | "
+            f"recovered {100 * r['recovered_frac']:5.1f}% "
+            f"(as written: {100 * r['recovered_frac_raw']:5.1f}%) | "
             f"median recovery {'-' if med is None else f'{med:.2f} s'} | "
+            f"speed {100 * r['speed_ratio_final']:4.0f}% of cmd | "
             f"est err {r['est_err_after_event']:.3f} m/s "
             f"(peak {r['est_err_peak']:.3f}) | approach falls {r['approach_falls']}"
         )
