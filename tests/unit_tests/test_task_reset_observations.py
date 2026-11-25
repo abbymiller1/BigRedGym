@@ -83,7 +83,7 @@ def _expected_base_state(env):
 
 def test_runner_observations_have_estimator_task_sizes(task):
     env, runner_cfg, _ = task
-    for names, size in ((runner_cfg.actor.obs, 141), (runner_cfg.critic.obs, 81)):
+    for names, size in ((runner_cfg.actor.obs, 144), (runner_cfg.critic.obs, 84)):
         assert env.get_states(names).shape == (env.num_envs, size)
     assert env.get_states(runner_cfg.state_estimator.targets).shape == (env.num_envs, 11)
 

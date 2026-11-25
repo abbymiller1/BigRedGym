@@ -7,11 +7,12 @@ from gym.utils.sampling import masked_update
 from gym.utils.torch_quat import quat_rotate_inverse
 
 # Ji et al. (RA-L 2022), Table II. r_tot = r_pos * exp(0.2 * r_neg)
-POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time")
+POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time", "jump_air", "jump_height")
 JI_TERM_NAMES = (
-    "lin_vel", "ang_vel", "air_time",
+    "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height",
     "foot_slip", "foot_clearance", "orientation", "torque", "joint_pos",
     "joint_vel", "joint_acc", "smooth1", "smooth2", "base_motion",
+    "landing_orientation",
 )
 
 
@@ -71,6 +72,19 @@ class Go2Trot(LeggedRobot):
         self._motor_friction_high = torch.tensor(high, device=self.device)
         self.motor_friction = self._zeros(n)
 
+        # Jump: command timing, landing detection, jump-size metrics
+        inf = float("inf")
+        self.jump_obs = self._zeros(3)  # [countdown 0->1, in window, window progress]
+        self.has_jump = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.jump_time = torch.full((self.num_envs,), inf, device=self.device)
+        self.all_air_time = self._zeros()
+        self.flew = torch.zeros_like(self.has_jump)    # real flight after the command
+        self.landed = torch.zeros_like(self.has_jump)
+        self.landing_time = torch.full((self.num_envs,), inf, device=self.device)
+        self.takeoff_xy = self._zeros(2)
+        self.jump_distance = self._zeros()
+        self.peak_rise = self._zeros()
+
         self._update_foot_states()
 
     # ---------------- step hooks ----------------
@@ -83,6 +97,7 @@ class Go2Trot(LeggedRobot):
         self._update_foot_states()
         self._update_air_time()
         self._update_joint_history()
+        self._update_jump() 
 
     def _compute_torques(self):
         torques = super()._compute_torques()
@@ -126,6 +141,7 @@ class Go2Trot(LeggedRobot):
 
     # ---------------- resets, commands, friction ----------------
     def _reset_idx(self, reset_mask):
+        self.has_jump.masked_fill_(reset_mask, False)  # so their commands get resampled
         super()._reset_idx(reset_mask)
         n = self.num_actuators
         # Base class sets the residual target to default_dof_pos; it is an
@@ -152,8 +168,10 @@ class Go2Trot(LeggedRobot):
         ) * torch.rand(self.num_envs, n, device=self.device)
         masked_update(self.motor_friction, friction, reset_mask)
         self._update_foot_states()
+        self._sample_jumps(reset_mask)
 
     def _resample_commands(self, command_mask):
+        command_mask = command_mask & ~self.has_jump
         if self.cfg.commands.curriculum:
             self.command_ranges["lin_vel_x"] = self._lin_vel_x_curriculum()
         super()._resample_commands(command_mask)
@@ -170,6 +188,90 @@ class Go2Trot(LeggedRobot):
             env_ids = torch.arange(self.num_envs, device=self.device)
         values = torch.full((len(env_ids),), float(mu), device=self.device)
         self._backend.set_contact_friction(env_ids, values)
+
+    def _episode_time(self):
+        return self.episode_length_buf.float() * self.dt
+
+    def _sample_jumps(self, reset_mask):
+        c = self.cfg.jump
+        n = self.num_envs
+
+        def rand(lo, hi):
+            return lo + (hi - lo) * torch.rand(n, device=self.device)
+
+        new = reset_mask & (torch.rand(n, device=self.device) < c.prob)
+        self.has_jump |= new
+        self.jump_time = torch.where(
+            new, rand(*c.time_range),
+            torch.where(reset_mask, float("inf"), self.jump_time),
+        )
+        zeros = torch.zeros(n, device=self.device)
+        cmd = torch.stack((rand(*c.vel_x_range), zeros, zeros), dim=1)
+        masked_update(self.commands, cmd, new)  # straight run, as in the proposal
+        self._clear_jump_state(reset_mask)
+
+    def _clear_jump_state(self, mask):
+        self.flew.masked_fill_(mask, False)
+        self.landed.masked_fill_(mask, False)
+        self.landing_time.masked_fill_(mask, float("inf"))
+        self.all_air_time.masked_fill_(mask, 0.0)
+        self.peak_rise.masked_fill_(mask, 0.0)
+        self.jump_distance.masked_fill_(mask, 0.0)
+        self.jump_obs.masked_fill_(mask.unsqueeze(1), 0.0)
+
+    def trigger_jump(self):
+        """Jump every env after the countdown (keyboard B, evaluation)."""
+        self.has_jump[:] = True
+        self.jump_time = self._episode_time() + self.cfg.jump.prep_s
+        self._clear_jump_state(torch.ones_like(self.has_jump))
+
+    def _update_jump(self):
+        c = self.cfg.jump
+        t = self._episode_time()
+        rel = t - self.jump_time  # < 0 before the window opens
+        in_win = (rel >= 0) & (rel < c.window_s)
+        self.jump_obs[:, 0] = ((rel + c.prep_s) / c.prep_s).clamp(0, 1) * (rel < 0)
+        self.jump_obs[:, 1] = in_win.float()
+        self.jump_obs[:, 2] = (rel / c.window_s).clamp(0, 1) * in_win
+
+        # Landing (proposal): first time >= 2 feet touch after all four were
+        # off the ground for min_flight_s.
+        n_contact = self.foot_contact.sum(dim=1)
+        all_air = n_contact == 0
+        armed = rel >= -c.prep_s
+        started = all_air & (self.all_air_time == 0) & armed & ~self.flew
+        self.takeoff_xy = torch.where(
+            started.unsqueeze(1), self.root_states[:, :2], self.takeoff_xy
+        )
+        self.all_air_time = torch.where(all_air, self.all_air_time + self.dt, 0.0)
+        self.flew |= armed & (self.all_air_time >= c.min_flight_s)
+        touchdown = self.flew & ~self.landed & (n_contact >= 2)
+        self.landing_time = torch.where(touchdown, t, self.landing_time)
+        self.jump_distance = torch.where(
+            touchdown,
+            torch.norm(self.root_states[:, :2] - self.takeoff_xy, dim=1),
+            self.jump_distance,
+        )
+        self.landed |= touchdown
+        rise = self.base_height[:, 0] - c.nominal_height
+        airborne = in_win | (self.flew & ~self.landed)
+        self.peak_rise = torch.where(
+            airborne, torch.maximum(self.peak_rise, rise), self.peak_rise
+        )
+
+    def _in_landing(self):
+        return self.landed & (
+            self._episode_time() - self.landing_time < self.cfg.jump.landing_s
+        )
+
+    def _jump_active(self):
+        """Countdown, window, flight and landing: running penalties relaxed."""
+        return (
+            (self.jump_obs[:, 0] > 0)
+            | (self.jump_obs[:, 1] > 0)
+            | (self.flew & ~self.landed)
+            | self._in_landing()
+        )
 
     def _lin_vel_x_curriculum(self):
         """Paper: v_x,max = 1 + 2.5 / (1 + exp(-0.002 (t - 1000))),
@@ -232,6 +334,20 @@ class Go2Trot(LeggedRobot):
             + 0.2 * self.base_ang_vel[:, 0].abs()
             + 0.2 * self.base_ang_vel[:, 1].abs()
         )
+        
+        # Jump: reward flight and height in the window, penalize landing tilt.
+        c = self.cfg.jump
+        in_win = self.jump_obs[:, 1] > 0.5
+        all_air = self.foot_contact.sum(dim=1) == 0
+        terms["jump_air"] = k.jump_air * (in_win & all_air).float()
+        rise = (self.base_height[:, 0] - c.nominal_height).clamp(0.0, c.max_rise)
+        terms["jump_height"] = k.jump_height * in_win.float() * rise / c.max_rise
+        terms["landing_orientation"] = (
+            k.landing_orientation * self._in_landing().float() * tilt.square()
+        )
+        relax = torch.where(self._jump_active(), c.penalty_scale, 1.0)
+        for name in c.relaxed_terms:
+            terms[name] = terms[name] * relax
         return terms
 
     def _reward_ji_total(self):

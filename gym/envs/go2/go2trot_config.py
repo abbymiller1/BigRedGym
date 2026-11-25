@@ -52,6 +52,19 @@ class Go2TrotCfg(Go2Cfg):
             lin_vel_y = 1.0
             yaw_vel = 2.0
 
+    class jump:
+        prob = 0.5                  # fraction of training episodes with a jump
+        time_range = [1.5, 4.0]     # [s] when the take-off window opens
+        vel_x_range = [0.5, 1.5]    # forward command in jump episodes (proposal)
+        prep_s = 0.3                # countdown shown to the policy before the window
+        window_s = 0.5              # take-off + flight window
+        landing_s = 0.5             # landing-orientation penalty after touchdown
+        min_flight_s = 0.1          # all feet off this long = a jump (running peaks at 0.03 s)
+        nominal_height = 0.355      # measured running base height [m]
+        max_rise = 0.15             # proposal's first-hardware cap; no reward above it
+        penalty_scale = 0.2         # running penalties kept at 20% during a jump
+        relaxed_terms = ["base_motion", "foot_clearance", "smooth1", "smooth2", "joint_acc"]    
+
     class push_robots(Go2Cfg.push_robots):
         toggle = False  # the paper does not push
 
@@ -89,6 +102,9 @@ class Go2TrotCfg(Go2Cfg):
             smooth1 = -2.5
             smooth2 = -1.2
             base_motion = -1.5
+            jump_air = 3.0              # + all four feet off the ground, in the window
+            jump_height = 3.0           # + base rise / max_rise, in the window
+            landing_orientation = -6.0  # - tilt^2 for landing_s after touchdown
             neg_scale = 0.2
 
     class scaling(Go2Cfg.scaling):
@@ -107,7 +123,7 @@ class Go2TrotRunnerCfg(Go2RunnerCfg):
         obs = [
             "projected_gravity", "base_ang_vel", "dof_pos_obs", "dof_vel",
             "dof_pos_target_hist", "dof_pos_err_hist", "dof_vel_hist",
-            "foot_pos_body", "commands",
+            "foot_pos_body", "commands", "jump_obs",
         ]
         actions = ["dof_pos_target"]
 
@@ -127,7 +143,7 @@ class Go2TrotRunnerCfg(Go2RunnerCfg):
         obs = [
             "base_lin_vel", "base_height", "foot_height", "foot_contact",
             "projected_gravity", "base_ang_vel", "dof_pos_obs", "dof_vel",
-            "dof_pos_target_hist", "foot_pos_body", "commands",
+            "dof_pos_target_hist", "foot_pos_body", "commands", "jump_obs",
         ]
 
         class reward:

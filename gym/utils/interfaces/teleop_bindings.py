@@ -45,6 +45,7 @@ BINDINGS = {
     "down": "DOWN",
     "reset": "R",
     "friction": "F",
+    "jump": "B",
 }
 
 # Ground friction levels cycled by F (proposal test surfaces; 0.2 = slippery).
@@ -61,6 +62,7 @@ HELP_LINES = (
     "  Esc / window  quit",
     "  commands step in 1/5 increments of max",
     "  F             cycle ground friction 0.8 / 0.4 / 0.2 (slippery)",
+    "  B             jump (after a 0.3 s countdown)",
 )
 
 
@@ -118,7 +120,11 @@ class TeleopCommands:
             self.friction_index = (self.friction_index + 1) % len(FRICTION_LEVELS)
             mu = FRICTION_LEVELS[self.friction_index]
             self.env.set_ground_friction(mu)
-            print(f"ground friction: mu = {mu}")        
+            print(f"ground friction: mu = {mu}")  
+        elif action == "jump":
+            if hasattr(self.env, "trigger_jump"):
+                self.env.trigger_jump()
+                print("jump!")      
         elif action == "reset":
             self.env.timed_out[:] = True
             self.env.reset()
