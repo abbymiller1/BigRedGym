@@ -102,8 +102,8 @@ class Go2TrotCfg(Go2Cfg):
             smooth1 = -2.5
             smooth2 = -1.2
             base_motion = -1.5
-            jump_air = 3.0              # + all four feet off the ground, in the window
-            jump_height = 3.0           # + base rise / max_rise, in the window
+            jump_air = 6.0              # + all four feet off the ground, in the window
+            jump_height = 6.0           # + base rise / max_rise, in the window
             landing_orientation = -6.0  # - tilt^2 for landing_s after touchdown
             neg_scale = 0.2
 
