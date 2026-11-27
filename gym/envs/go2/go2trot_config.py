@@ -63,7 +63,9 @@ class Go2TrotCfg(Go2Cfg):
         nominal_height = 0.355      # measured running base height [m]
         max_rise = 0.15             # proposal's first-hardware cap; no reward above it
         penalty_scale = 0.2         # running penalties kept at 20% during a jump
-        relaxed_terms = ["base_motion", "foot_clearance", "smooth1", "smooth2", "joint_acc"]    
+        max_vz = 1.5                # [m/s] upward speed where jump_vz stops growing
+        relaxed_terms = ["base_motion", "foot_clearance", "smooth1", "smooth2",
+                         "joint_acc", "torque", "joint_vel"]    
 
     class push_robots(Go2Cfg.push_robots):
         toggle = False  # the paper does not push
@@ -106,6 +108,7 @@ class Go2TrotCfg(Go2Cfg):
             jump_height = 6.0           # + base rise / max_rise, in the window
             landing_orientation = -6.0  # - tilt^2 for landing_s after touchdown
             neg_scale = 0.2
+            jump_vz = 3.0               # + upward base speed in the window
 
     class scaling(Go2Cfg.scaling):
         dof_pos_target = 4 * [0.2, 0.3, 0.3]  # Go2 needs more than the paper's 0.1

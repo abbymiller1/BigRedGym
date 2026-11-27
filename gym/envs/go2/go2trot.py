@@ -7,9 +7,10 @@ from gym.utils.sampling import masked_update
 from gym.utils.torch_quat import quat_rotate_inverse
 
 # Ji et al. (RA-L 2022), Table II. r_tot = r_pos * exp(0.2 * r_neg)
-POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time", "jump_air", "jump_height")
+POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time")
+JUMP_TERMS = ("jump_air", "jump_height", "jump_vz")  # added after the penalty multiplier
 JI_TERM_NAMES = (
-    "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height",
+    "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height", "jump_vz",
     "foot_slip", "foot_clearance", "orientation", "torque", "joint_pos",
     "joint_vel", "joint_acc", "smooth1", "smooth2", "base_motion",
     "landing_orientation",
@@ -342,6 +343,8 @@ class Go2Trot(LeggedRobot):
         terms["jump_air"] = k.jump_air * (in_win & all_air).float()
         rise = (self.base_height[:, 0] - c.nominal_height).clamp(0.0, c.max_rise)
         terms["jump_height"] = k.jump_height * in_win.float() * rise / c.max_rise
+        vz = self.base_lin_vel[:, 2].clamp(0.0, c.max_vz)
+        terms["jump_vz"] = k.jump_vz * in_win.float() * vz / c.max_vz
         terms["landing_orientation"] = (
             k.landing_orientation * self._in_landing().float() * tilt.square()
         )
@@ -353,6 +356,9 @@ class Go2Trot(LeggedRobot):
     def _reward_ji_total(self):
         terms = self._ji_reward_terms()
         r_pos = sum(terms[name] for name in POSITIVE_TERMS)
-        r_neg = sum(v for name, v in terms.items() if name not in POSITIVE_TERMS)
+        r_jump = sum(terms[name] for name in JUMP_TERMS)
+        r_neg = sum(
+            v for name, v in terms.items() if name not in POSITIVE_TERMS + JUMP_TERMS
+        )
         self.ji_terms = terms  # logged by EstimatorRunner
-        return r_pos * torch.exp(self.cfg.reward_settings.ji.neg_scale * r_neg)
+        return r_pos * torch.exp(self.cfg.reward_settings.ji.neg_scale * r_neg) + r_jump
