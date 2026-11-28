@@ -64,6 +64,7 @@ class Go2TrotCfg(Go2Cfg):
         max_rise = 0.15             # proposal's first-hardware cap; no reward above it
         penalty_scale = 0.2         # running penalties kept at 20% during a jump
         max_vz = 1.5                # [m/s] upward speed where jump_vz stops growing
+        max_flight_scale = 2.0      # jump_air stops growing at 2 x min_flight_s
         relaxed_terms = ["base_motion", "foot_clearance", "smooth1", "smooth2",
                          "joint_acc", "torque", "joint_vel"]    
 
@@ -109,6 +110,7 @@ class Go2TrotCfg(Go2Cfg):
             landing_orientation = -6.0  # - tilt^2 for landing_s after touchdown
             neg_scale = 0.2
             jump_vz = 3.0               # + upward base speed in the window
+            jump_land = 50.0            # + once, on landing after a real (>= 0.1 s) flight
 
     class scaling(Go2Cfg.scaling):
         dof_pos_target = 4 * [0.2, 0.3, 0.3]  # Go2 needs more than the paper's 0.1

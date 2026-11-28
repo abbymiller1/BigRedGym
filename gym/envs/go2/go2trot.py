@@ -8,9 +8,9 @@ from gym.utils.torch_quat import quat_rotate_inverse
 
 # Ji et al. (RA-L 2022), Table II. r_tot = r_pos * exp(0.2 * r_neg)
 POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time")
-JUMP_TERMS = ("jump_air", "jump_height", "jump_vz")  # added after the penalty multiplier
+JUMP_TERMS = ("jump_air", "jump_height", "jump_vz", "jump_land")  # added after the penalty multiplier
 JI_TERM_NAMES = (
-    "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height", "jump_vz",
+    "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height", "jump_vz", "jump_land",
     "foot_slip", "foot_clearance", "orientation", "torque", "joint_pos",
     "joint_vel", "joint_acc", "smooth1", "smooth2", "base_motion",
     "landing_orientation",
@@ -81,6 +81,7 @@ class Go2Trot(LeggedRobot):
         self.all_air_time = self._zeros()
         self.flew = torch.zeros_like(self.has_jump)    # real flight after the command
         self.landed = torch.zeros_like(self.has_jump)
+        self.just_landed = torch.zeros_like(self.has_jump)  # true on the touchdown step only
         self.landing_time = torch.full((self.num_envs,), inf, device=self.device)
         self.takeoff_xy = self._zeros(2)
         self.jump_distance = self._zeros()
@@ -210,6 +211,7 @@ class Go2Trot(LeggedRobot):
         cmd = torch.stack((rand(*c.vel_x_range), zeros, zeros), dim=1)
         masked_update(self.commands, cmd, new)  # straight run, as in the proposal
         self._clear_jump_state(reset_mask)
+        self.just_landed.masked_fill_(mask, False)
 
     def _clear_jump_state(self, mask):
         self.flew.masked_fill_(mask, False)
@@ -253,6 +255,7 @@ class Go2Trot(LeggedRobot):
             torch.norm(self.root_states[:, :2] - self.takeoff_xy, dim=1),
             self.jump_distance,
         )
+
         self.landed |= touchdown
         rise = self.base_height[:, 0] - c.nominal_height
         airborne = in_win | (self.flew & ~self.landed)
@@ -340,8 +343,11 @@ class Go2Trot(LeggedRobot):
         c = self.cfg.jump
         in_win = self.jump_obs[:, 1] > 0.5
         all_air = self.foot_contact.sum(dim=1) == 0
-        terms["jump_air"] = k.jump_air * (in_win & all_air).float()
-        rise = (self.base_height[:, 0] - c.nominal_height).clamp(0.0, c.max_rise)
+        # Pay more the longer the current flight lasts, so one long jump beats
+        # several short hops; nothing after the first real landing.
+        flight = (self.all_air_time / c.min_flight_s).clamp(max=c.max_flight_scale)
+        terms["jump_air"] = k.jump_air * (in_win & all_air & ~self.landed).float() * flight
+        terms["jump_land"] = k.jump_land * self.just_landed.float()
         terms["jump_height"] = k.jump_height * in_win.float() * rise / c.max_rise
         vz = self.base_lin_vel[:, 2].clamp(0.0, c.max_vz)
         terms["jump_vz"] = k.jump_vz * in_win.float() * vz / c.max_vz
