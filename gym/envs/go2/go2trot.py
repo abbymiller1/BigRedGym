@@ -211,7 +211,6 @@ class Go2Trot(LeggedRobot):
         cmd = torch.stack((rand(*c.vel_x_range), zeros, zeros), dim=1)
         masked_update(self.commands, cmd, new)  # straight run, as in the proposal
         self._clear_jump_state(reset_mask)
-        self.just_landed.masked_fill_(mask, False)
 
     def _clear_jump_state(self, mask):
         self.flew.masked_fill_(mask, False)
@@ -221,6 +220,7 @@ class Go2Trot(LeggedRobot):
         self.peak_rise.masked_fill_(mask, 0.0)
         self.jump_distance.masked_fill_(mask, 0.0)
         self.jump_obs.masked_fill_(mask.unsqueeze(1), 0.0)
+        self.just_landed.masked_fill_(mask, False)
 
     def trigger_jump(self):
         """Jump every env after the countdown (keyboard B, evaluation)."""
@@ -255,7 +255,7 @@ class Go2Trot(LeggedRobot):
             torch.norm(self.root_states[:, :2] - self.takeoff_xy, dim=1),
             self.jump_distance,
         )
-
+        self.just_landed = touchdown
         self.landed |= touchdown
         rise = self.base_height[:, 0] - c.nominal_height
         airborne = in_win | (self.flew & ~self.landed)
@@ -348,6 +348,7 @@ class Go2Trot(LeggedRobot):
         flight = (self.all_air_time / c.min_flight_s).clamp(max=c.max_flight_scale)
         terms["jump_air"] = k.jump_air * (in_win & all_air & ~self.landed).float() * flight
         terms["jump_land"] = k.jump_land * self.just_landed.float()
+        rise = (self.base_height[:, 0] - c.nominal_height).clamp(0.0, c.max_rise)
         terms["jump_height"] = k.jump_height * in_win.float() * rise / c.max_rise
         vz = self.base_lin_vel[:, 2].clamp(0.0, c.max_vz)
         terms["jump_vz"] = k.jump_vz * in_win.float() * vz / c.max_vz
