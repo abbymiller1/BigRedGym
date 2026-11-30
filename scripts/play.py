@@ -65,6 +65,13 @@ def get_play_args(argv=None):
         "alongside keyboard teleop)",
     )
     parser.add_argument(
+        "--follow",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="camera follows the robot (MuJoCo viewer). Use --no-follow for "
+        "the free camera.",
+    )
+    parser.add_argument(
         "--keyboard",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -98,6 +105,7 @@ def setup(args):
         env_cfg.jump.prob = 0.0  # jump only when asked (key B / eval scripts)
     if hasattr(env_cfg, "viewer"):
         env_cfg.viewer.show_ui = args.viewer_ui
+        env_cfg.viewer.follow = args.follow
 
     if args.seed is not None:
         env_cfg.seed = args.seed

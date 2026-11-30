@@ -154,6 +154,9 @@ class LeggedRobotCfg(BaseConfig):
         # gym/utils/interfaces/teleop_bindings.py).  Off by default;
         # scripts/play.py --viewer_ui turns them back on.
         show_ui = False
+        # MuJoCo passive viewer only: camera follows the robot's base.
+        # scripts/play.py --no-follow gives the free camera back.
+        follow = True
 
     class mujoco(MuJoCoCfg):
         # Warp truncates constraints if this per-world buffer overflows.

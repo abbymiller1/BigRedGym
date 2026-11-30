@@ -44,6 +44,7 @@ class MuJocoCPUBackend(MuJocoBackendBase):
         # Viewer (created lazily on first render call)
         self._viewer = None
         self._show_ui = False  # overridden from cfg.viewer.show_ui in setup()
+        self._follow = False  # overridden from cfg.viewer.follow in setup()
         self._viewer_key_callback = None
         self._viewer_overlay_fn = None  # called each render() before sync()
         self._render_deadline = None
@@ -171,6 +172,7 @@ class MuJocoCPUBackend(MuJocoBackendBase):
 
         viewer_cfg = getattr(cfg, "viewer", None)
         self._show_ui = bool(getattr(viewer_cfg, "show_ui", False))
+        self._follow = bool(getattr(viewer_cfg, "follow", False))
 
         # Allocate PyTorch state tensors
         self._dof_state_t = torch.zeros(num_envs, self._num_dof, 2, device=device)
@@ -325,6 +327,24 @@ class MuJocoCPUBackend(MuJocoBackendBase):
 
     # ── Rendering ─────────────────────────────────────────────────────────────
 
+    def _track_base(self, viewer) -> None:
+        """Point the viewer's camera at the floating base and keep it there."""
+        import mujoco
+
+        free = [
+            j
+            for j in range(self._mjm.njnt)
+            if self._mjm.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+        ]
+        if not free:  # fixed-base robot: nothing moves away, keep free camera
+            return
+        with viewer.lock():
+            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            viewer.cam.trackbodyid = int(self._mjm.jnt_bodyid[free[0]])
+            viewer.cam.distance = 1.5  # [m] from the base
+            viewer.cam.elevation = -20.0  # [deg] looking slightly down
+            viewer.cam.azimuth = 135.0  # [deg] behind and to the side
+
     def render(self, sync_frame_time: bool = True) -> None:
         import platform
         import mujoco.viewer
@@ -359,6 +379,8 @@ class MuJocoCPUBackend(MuJocoBackendBase):
                 show_left_ui=self._show_ui,
                 show_right_ui=self._show_ui,
             )
+            if self._follow:
+                self._track_base(self._viewer)
         if self._viewer.is_running():
             now = time.monotonic()
             if sync_frame_time and self._render_deadline is not None:
