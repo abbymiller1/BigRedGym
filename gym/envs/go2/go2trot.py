@@ -8,14 +8,14 @@ from gym.utils.torch_quat import quat_rotate_inverse
 
 # Ji et al. (RA-L 2022), Table II. r_tot = r_pos * exp(0.2 * r_neg)
 POSITIVE_TERMS = ("lin_vel", "ang_vel", "air_time")
-JUMP_TERMS = ("jump_air", "jump_height", "jump_vz", "jump_land")  # added after the penalty multiplier
+JUMP_TERMS = ("jump_air", "jump_height", "jump_vz", "jump_land", "jump_peak")  # added after the penalty multiplier
 JI_TERM_NAMES = (
     "lin_vel", "ang_vel", "air_time", "jump_air", "jump_height", "jump_vz", "jump_land",
+    "jump_peak",
     "foot_slip", "foot_clearance", "orientation", "torque", "joint_pos",
     "joint_vel", "joint_acc", "smooth1", "smooth2", "base_motion",
     "landing_orientation",
 )
-
 
 class Go2Trot(LeggedRobot):
     """Go2 running with a concurrent state estimator (Ji et al. 2022).
@@ -348,6 +348,10 @@ class Go2Trot(LeggedRobot):
         flight = (self.all_air_time / c.min_flight_s).clamp(max=c.max_flight_scale)
         terms["jump_air"] = k.jump_air * (in_win & all_air & ~self.landed).float() * flight
         terms["jump_land"] = k.jump_land * self.just_landed.float()
+        # Pay for the highest point of the jump once, on landing, so a higher
+        # jump is worth more even though the robot is only near its peak briefly.
+        peak = self.peak_rise.clamp(0.0, c.max_rise) / c.max_rise
+        terms["jump_peak"] = k.jump_peak * self.just_landed.float() * peak
         rise = (self.base_height[:, 0] - c.nominal_height).clamp(0.0, c.max_rise)
         terms["jump_height"] = k.jump_height * in_win.float() * rise / c.max_rise
         vz = self.base_lin_vel[:, 2].clamp(0.0, c.max_vz)
